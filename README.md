@@ -67,7 +67,7 @@ docker exec onion cat /var/lib/tor/hidden_service/hostname
 La web se abre con Tor Browser (o la ventana privada con Tor de Brave) en `http://<hostname>.onion`. Para entrar por SSH, con un proxy SOCKS de Tor escuchando en el puerto 9150 y la contraseña `onion`:
 
 ```bash
-ssh -p 4242 -o ProxyCommand="nc -X 5 -x 127.0.0.1:9150 %h %p" onion@<hostname>.onion
+torsocks ssh -p 4242 onion@$(cat /var/lib/tor/hidden_service/hostname)
 ```
 
 Ver los logs de Tor y comprobar que no hay puertos publicados:
@@ -162,7 +162,7 @@ docker exec onion cat /var/lib/tor/hidden_service/hostname
 Open the page with Tor Browser (or Brave's private window with Tor) at `http://<hostname>.onion`. For SSH, with a Tor SOCKS proxy listening on port 9150 and the password `onion`:
 
 ```bash
-ssh -p 4242 -o ProxyCommand="nc -X 5 -x 127.0.0.1:9150 %h %p" onion@<hostname>.onion
+torsocks ssh -p 4242 onion@$(cat /var/lib/tor/hidden_service/hostname)
 ```
 
 Check Tor's logs and confirm no ports are published:

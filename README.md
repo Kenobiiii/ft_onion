@@ -3,187 +3,263 @@
 
 # ft_onion
 
-Página web estática publicada como servicio oculto de Tor, accesible mediante una dirección `.onion`, con nginx para servir la web y sshd para entrar por SSH en el puerto 4242. Todo corre en un único contenedor Docker. Proyecto de la Cybersecurity Piscine de 42.
+Una página web publicada dentro de la red Tor, a la que solo se llega con una dirección `.onion`. El servidor también acepta conexiones SSH por esa misma dirección. Todo funciona en un contenedor de Docker que no publica ningún puerto. Es un proyecto de la piscina de ciberseguridad de 42.
+
+Nota: 100/100
 
 ## Tecnologías
 
-- Docker, sobre la imagen `debian:bookworm-slim`
-- nginx
-- Tor
-- OpenSSH (`openssh-server`)
-- HTML
+- Red: Tor, con un servicio onion
+- Servidor web: NGINX
+- Acceso remoto: OpenSSH
+- Contenedor: Docker, sobre Debian Bookworm
+- Página: HTML y CSS
 
-## Explicación
+![Página de ft_onion](images/web.png)
 
-El contenedor ejecuta tres procesos: nginx sirve el `index.html` en el puerto 80, sshd escucha en el 4242 y Tor publica ambos como servicio oculto. El `torrc` le dice a Tor que reenvíe lo que llegue a la dirección `.onion` hacia los puertos locales de nginx y sshd. Tor genera la clave y la dirección la primera vez que arranca y las guarda en `/var/lib/tor/hidden_service/`.
+[Cómo funciona](#es-how) · [Inicio rápido](#es-start) · [Conceptos nuevos](#es-concepts) · [Seguridad](#es-security)
 
-No se publica ningún puerto del contenedor al host (no hay `-p` ni `EXPOSE`), y nginx escucha solo en `127.0.0.1`. La única entrada desde fuera es la dirección `.onion`, tal como pide el subject.
+<a id="es-how"></a>
+## Cómo funciona
 
-El `CMD` arranca sshd y nginx en segundo plano y deja Tor en primer plano para que el contenedor siga vivo mientras Tor corre.
-
-Es una configuración mínima a propósito: el SSH usa contraseña (usuario `onion`, contraseña `onion`) y permite root, sin fortificación, porque no se ha hecho la parte bonus.
-
-### Conceptos nuevos
-
-**Servicio oculto (onion service)**: un servidor al que solo se llega por Tor y cuya IP real no se revela. La dirección `.onion` se deriva de su clave pública, así que no hace falta DNS ni registrar nada. En el proyecto se declara con dos líneas del `torrc`:
-
-```
-HiddenServiceDir /var/lib/tor/hidden_service/
-HiddenServicePort 80 127.0.0.1:80
+```mermaid
+flowchart LR
+    V[Tor Browser] --> R((Red Tor))
+    R --> T
+    subgraph c [Contenedor]
+        T[Tor] --> N[NGINX, puerto 80]
+        T --> S[SSH, puerto 4242]
+    end
 ```
 
-**Circuito de tres nodos y punto de encuentro**: el cliente construye un circuito de tres relés y el servicio hace lo mismo por su lado, y ambos se encuentran en un punto de rendezvous. El nodo de entrada conoce al cliente pero no el destino, el de salida conoce el destino pero no al cliente, y el del medio no conoce ninguno de los dos. Ningún nodo tiene la información completa. Tor elige los relés por su cuenta, así que el `torrc` no los configura.
+El contenedor ejecuta tres programas. NGINX sirve la página en el puerto 80, SSH escucha en el 4242 y Tor recibe lo que llega a la dirección `.onion` y se lo pasa a uno de los dos.
 
-**SSH a través de Tor**: el cliente SSH no sabe resolver `.onion`, así que se le indica un proxy SOCKS de Tor para que haga la conexión, por ejemplo con `ProxyCommand`.
+No hace falta abrir puertos en el router ni en Docker, porque es Tor quien sale a conectarse a la red. Las visitas llegan por esa conexión, que ya está abierta.
 
-**Aislamiento en red con Docker**: sin publicar puertos, el contenedor no es alcanzable desde el host. Con nginx ligado a `127.0.0.1` dentro del contenedor, solo Tor, que corre en el mismo contenedor, puede hablar con él.
+La primera vez que arranca, Tor crea la clave del servicio y su dirección, y las guarda en `/var/lib/tor/hidden_service/`. Mientras exista el contenedor, la dirección es la misma.
 
-## Estructura
+<a id="es-start"></a>
+## Inicio rápido
 
-```
-ft_onion/
-├── Dockerfile      imagen: instala nginx, tor y openssh, copia la configuración y arranca los servicios
-├── index.html      página estática que se muestra
-├── nginx.conf      servidor en 127.0.0.1:80
-├── sshd_config     SSH en el puerto 4242
-└── torrc           servicio oculto: puertos 80 y 4242
+Hacen falta Docker y [Tor Browser](https://www.torproject.org/download/).
+
+```bash
+git clone https://github.com/Kenobiiii/ft_onion.git && cd ft_onion
 ```
 
-## Uso
-
-Construir la imagen y levantar el contenedor:
+Construir la imagen:
 
 ```bash
 docker build -t ft_onion .
+```
+
+Arrancar el contenedor:
+
+```bash
 docker run -d --name onion ft_onion
 ```
 
-Obtener la dirección `.onion` (Tor tarda unos segundos en arrancar):
+Ver la dirección, que tarda unos segundos en estar lista:
 
 ```bash
 docker exec onion cat /var/lib/tor/hidden_service/hostname
 ```
 
-La web se abre con Tor Browser (o la ventana privada con Tor de Brave) en `http://<hostname>.onion`. Para entrar por SSH, con un proxy SOCKS de Tor escuchando en el puerto 9150 y la contraseña `onion`:
+Esa dirección se abre en Tor Browser, con `http://` delante. Para entrar por SSH hace falta `torsocks` y tener Tor Browser abierto, que es quien da acceso a la red por el puerto 9150. La contraseña es `onion`:
 
 ```bash
-torsocks ssh -p 4242 onion@$(cat /var/lib/tor/hidden_service/hostname)
+torsocks -P 9150 ssh -p 4242 onion@DIRECCION.onion
 ```
 
-Ver los logs de Tor y comprobar que no hay puertos publicados:
+Comprobar que no hay puertos publicados. No debe mostrar nada:
 
 ```bash
-docker logs onion
 docker port onion
 ```
 
-Parar y volver a arrancar, conservando la misma dirección `.onion`:
+Parar y volver a arrancar con la misma dirección:
 
 ```bash
 docker stop onion
+```
+
+```bash
 docker start onion
 ```
 
-Tumbar el proyecto por completo:
+Borrar el contenedor y la imagen. La dirección se pierde, y la próxima vez será otra:
 
 ```bash
-docker rm -f onion
-docker rmi ft_onion
+docker rm -f onion && docker rmi ft_onion
 ```
 
-Al borrar el contenedor con `docker rm` se pierde la clave del servicio y la próxima vez se genera una dirección `.onion` distinta.
+<a id="es-concepts"></a>
+### Conceptos nuevos
+
+**Red Tor.** Es una red de servidores voluntarios que reenvían el tráfico cifrado por capas. Cada servidor solo sabe de quién recibe los datos y a quién se los pasa, así que ninguno conoce a la vez el origen y el destino.
+
+**Servicio onion.** Es un servidor que solo existe dentro de Tor. Su dirección se obtiene de su clave pública, así que no necesita dominio ni DNS. En `torrc` se indica dónde guardar la clave y a qué programa enviar cada puerto:
+
+```
+HiddenServiceDir /var/lib/tor/hidden_service/
+HiddenServicePort 80 127.0.0.1:80
+HiddenServicePort 4242 127.0.0.1:4242
+```
+
+**Punto de encuentro.** El visitante y el servicio no se conectan directamente. Cada uno construye su propio camino por la red hasta un mismo servidor de Tor, que une los dos. Ninguno llega a ver la IP del otro, y el tráfico no sale de la red.
+
+**Escuchar solo en local.** NGINX atiende en `127.0.0.1`, la dirección interna del propio contenedor. Solo puede hablar con él un programa que esté dentro, y ese programa es Tor:
+
+```nginx
+listen 127.0.0.1:80;
+```
+
+**Proxy SOCKS.** El cliente de SSH no sabe qué es una dirección `.onion`. Un proxy SOCKS hace la conexión en su lugar, y `torsocks` obliga a un programa a usar el de Tor.
+
+<a id="es-security"></a>
+## Seguridad
+
+La configuración es la mínima que pide el proyecto y no está pensada para un servidor real. El acceso por SSH usa la contraseña `onion`, que es pública. Para usarlo de verdad habría que entrar con clave, desactivar las contraseñas y el acceso de root, y hacer que SSH escuche solo en `127.0.0.1`.
+
+## Estructura
+
+```
+Dockerfile       instala los tres programas y los arranca
+torrc            servicio onion y sus puertos
+nginx.conf       servidor web
+sshd_config      acceso por SSH
+index.html       la página
+```
 
 <a id="en"></a>
 [ES](#es) | **EN**
 
 # ft_onion
 
-Static web page published as a Tor hidden service, reachable through a `.onion` address, with nginx serving the page and sshd providing SSH access on port 4242. Everything runs in a single Docker container. Project from the 42 Cybersecurity Piscine.
+A web page published inside the Tor network, which can only be reached with a `.onion` address. The server also accepts SSH connections through that same address. Everything runs in a Docker container that publishes no ports. It is a 42 cybersecurity piscine project.
+
+Grade: 100/100
 
 ## Technologies
 
-- Docker, on the `debian:bookworm-slim` image
-- nginx
-- Tor
-- OpenSSH (`openssh-server`)
-- HTML
+- Network: Tor, with an onion service
+- Web server: NGINX
+- Remote access: OpenSSH
+- Container: Docker, based on Debian Bookworm
+- Page: HTML and CSS
 
-## Explanation
+![ft_onion page](images/web.png)
 
-The container runs three processes: nginx serves `index.html` on port 80, sshd listens on 4242, and Tor publishes both as a hidden service. The `torrc` tells Tor to forward whatever arrives at the `.onion` address to the local nginx and sshd ports. Tor generates the key and the address the first time it starts and stores them in `/var/lib/tor/hidden_service/`.
+[How it works](#en-how) · [Quick start](#en-start) · [New concepts](#en-concepts) · [Security](#en-security)
 
-No container port is published to the host (no `-p`, no `EXPOSE`), and nginx only listens on `127.0.0.1`. The only way in from outside is the `.onion` address, as the subject requires.
+<a id="en-how"></a>
+## How it works
 
-The `CMD` starts sshd and nginx in the background and keeps Tor in the foreground so the container stays alive while Tor runs.
-
-The setup is minimal on purpose: SSH uses a password (user `onion`, password `onion`) and allows root, with no hardening, because the bonus part was not done.
-
-### New concepts
-
-**Hidden service (onion service)**: a server that can only be reached through Tor and whose real IP is never revealed. The `.onion` address is derived from its public key, so no DNS or registration is needed. In this project it is declared with two lines in the `torrc`:
-
-```
-HiddenServiceDir /var/lib/tor/hidden_service/
-HiddenServicePort 80 127.0.0.1:80
+```mermaid
+flowchart LR
+    V[Tor Browser] --> R((Tor network))
+    R --> T
+    subgraph c [Container]
+        T[Tor] --> N[NGINX, port 80]
+        T --> S[SSH, port 4242]
+    end
 ```
 
-**Three-hop circuit and rendezvous point**: the client builds a circuit of three relays, the service does the same on its side, and both meet at a rendezvous point. The entry node knows the client but not the destination, the exit node knows the destination but not the client, and the middle node knows neither. No single node has the full picture. Tor picks the relays itself, so the `torrc` does not configure them.
+The container runs three programs. NGINX serves the page on port 80, SSH listens on 4242, and Tor receives whatever reaches the `.onion` address and passes it to one of the two.
 
-**SSH over Tor**: the SSH client cannot resolve `.onion` names, so it is pointed at a Tor SOCKS proxy to make the connection, for example with `ProxyCommand`.
+There is no need to open ports on the router or in Docker, because Tor is the one that connects out to the network. Visits arrive through that connection, which is already open.
 
-**Network isolation with Docker**: with no published ports the container is not reachable from the host. With nginx bound to `127.0.0.1` inside the container, only Tor, running in the same container, can talk to it.
+The first time it starts, Tor creates the key of the service and its address, and stores them in `/var/lib/tor/hidden_service/`. As long as the container exists, the address stays the same.
 
-## Structure
+<a id="en-start"></a>
+## Quick start
 
-```
-ft_onion/
-├── Dockerfile      image: installs nginx, tor and openssh, copies the config and starts the services
-├── index.html      static page that is served
-├── nginx.conf      server on 127.0.0.1:80
-├── sshd_config     SSH on port 4242
-└── torrc           hidden service: ports 80 and 4242
+You need Docker and [Tor Browser](https://www.torproject.org/download/).
+
+```bash
+git clone https://github.com/Kenobiiii/ft_onion.git && cd ft_onion
 ```
 
-## Usage
-
-Build the image and start the container:
+Build the image:
 
 ```bash
 docker build -t ft_onion .
+```
+
+Start the container:
+
+```bash
 docker run -d --name onion ft_onion
 ```
 
-Get the `.onion` address (Tor takes a few seconds to start):
+See the address, which takes a few seconds to be ready:
 
 ```bash
 docker exec onion cat /var/lib/tor/hidden_service/hostname
 ```
 
-Open the page with Tor Browser (or Brave's private window with Tor) at `http://<hostname>.onion`. For SSH, with a Tor SOCKS proxy listening on port 9150 and the password `onion`:
+Open that address in Tor Browser, with `http://` in front. To connect over SSH you need `torsocks` and Tor Browser open, since it provides access to the network on port 9150. The password is `onion`:
 
 ```bash
-torsocks ssh -p 4242 onion@$(cat /var/lib/tor/hidden_service/hostname)
+torsocks -P 9150 ssh -p 4242 onion@ADDRESS.onion
 ```
 
-Check Tor's logs and confirm no ports are published:
+Check that no ports are published. It should print nothing:
 
 ```bash
-docker logs onion
 docker port onion
 ```
 
-Stop and start again, keeping the same `.onion` address:
+Stop and start again with the same address:
 
 ```bash
 docker stop onion
+```
+
+```bash
 docker start onion
 ```
 
-Take the project down completely:
+Delete the container and the image. The address is lost, and the next one will be different:
 
 ```bash
-docker rm -f onion
-docker rmi ft_onion
+docker rm -f onion && docker rmi ft_onion
 ```
 
-Removing the container with `docker rm` loses the service key, so the next run generates a different `.onion` address.
+<a id="en-concepts"></a>
+### New concepts
+
+**Tor network.** A network of volunteer servers that forward traffic encrypted in layers. Each server only knows who it gets the data from and who it passes it to, so none of them knows both the origin and the destination.
+
+**Onion service.** A server that only exists inside Tor. Its address comes from its public key, so it needs no domain or DNS. The `torrc` file says where to store the key and which program each port goes to:
+
+```
+HiddenServiceDir /var/lib/tor/hidden_service/
+HiddenServicePort 80 127.0.0.1:80
+HiddenServicePort 4242 127.0.0.1:4242
+```
+
+**Rendezvous point.** The visitor and the service do not connect directly. Each one builds its own path through the network to the same Tor server, which joins the two. Neither gets to see the other's IP, and the traffic never leaves the network.
+
+**Listening only locally.** NGINX listens on `127.0.0.1`, the internal address of the container itself. Only a program running inside can talk to it, and that program is Tor:
+
+```nginx
+listen 127.0.0.1:80;
+```
+
+**SOCKS proxy.** The SSH client does not know what a `.onion` address is. A SOCKS proxy makes the connection on its behalf, and `torsocks` forces a program to use the one from Tor.
+
+<a id="en-security"></a>
+## Security
+
+The configuration is the minimum the project asks for and is not meant for a real server. SSH access uses the password `onion`, which is public. For real use, it should require a key, disable passwords and root access, and make SSH listen only on `127.0.0.1`.
+
+## Structure
+
+```
+Dockerfile       installs the three programs and starts them
+torrc            onion service and its ports
+nginx.conf       web server
+sshd_config      SSH access
+index.html       the page
+```
